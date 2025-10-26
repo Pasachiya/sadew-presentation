@@ -9,6 +9,10 @@ class PresentationController {
         this.slideNumber = document.getElementById('slideNumber');
         this.progressFill = document.querySelector('.progress-fill');
         
+        // Mobile detection
+        this.isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
+        this.isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+        
         this.init();
     }
     
@@ -19,29 +23,21 @@ class PresentationController {
         
         // Keyboard navigation
         document.addEventListener('keydown', (e) => {
-            if (e.key === 'ArrowLeft') this.previousSlide();
-            if (e.key === 'ArrowRight') this.nextSlide();
+            if (e.key === 'ArrowLeft' || e.key === 'Left') this.previousSlide();
+            if (e.key === 'ArrowRight' || e.key === 'Right') this.nextSlide();
             if (e.key === 'Home') this.goToSlide(0);
             if (e.key === 'End') this.goToSlide(this.totalSlides - 1);
+            if (e.key === ' ') {
+                e.preventDefault();
+                this.nextSlide();
+            }
         });
         
-        // Touch support for mobile
-        let touchStartX = 0;
-        let touchEndX = 0;
+        // Enhanced touch support for mobile
+        this.setupTouchControls();
         
-        document.addEventListener('touchstart', (e) => {
-            touchStartX = e.changedTouches[0].screenX;
-        });
-        
-        document.addEventListener('touchend', (e) => {
-            touchEndX = e.changedTouches[0].screenX;
-            this.handleSwipe();
-        });
-        
-        this.handleSwipe = () => {
-            if (touchEndX < touchStartX - 50) this.nextSlide();
-            if (touchEndX > touchStartX + 50) this.previousSlide();
-        };
+        // Mouse/touch drag support
+        this.setupDragControls();
         
         // Initialize first slide
         this.updateSlide();
@@ -49,6 +45,143 @@ class PresentationController {
         
         // Add animation class to elements when they appear
         this.observeSlides();
+        
+        // Prevent zoom on double tap for iOS
+        if (this.isMobile) {
+            this.preventDoubleTabZoom();
+        }
+        
+        // Handle orientation change
+        window.addEventListener('orientationchange', () => {
+            setTimeout(() => {
+                this.adjustForOrientation();
+            }, 100);
+        });
+    }
+    
+    setupTouchControls() {
+        let touchStartX = 0;
+        let touchEndX = 0;
+        let touchStartY = 0;
+        let touchEndY = 0;
+        let touchStartTime = 0;
+        const minSwipeDistance = 50;
+        const maxSwipeTime = 300;
+        
+        const presentation = document.querySelector('.presentation-container');
+        
+        presentation.addEventListener('touchstart', (e) => {
+            touchStartX = e.changedTouches[0].screenX;
+            touchStartY = e.changedTouches[0].screenY;
+            touchStartTime = new Date().getTime();
+        }, { passive: true });
+        
+        presentation.addEventListener('touchend', (e) => {
+            touchEndX = e.changedTouches[0].screenX;
+            touchEndY = e.changedTouches[0].screenY;
+            const touchEndTime = new Date().getTime();
+            const touchDuration = touchEndTime - touchStartTime;
+            
+            this.handleSwipe(touchStartX, touchEndX, touchStartY, touchEndY, touchDuration, minSwipeDistance, maxSwipeTime);
+        }, { passive: true });
+    }
+    
+    handleSwipe(startX, endX, startY, endY, duration, minDistance, maxTime) {
+        const deltaX = endX - startX;
+        const deltaY = endY - startY;
+        
+        // Check if it's a horizontal swipe (not vertical scroll)
+        if (Math.abs(deltaX) > Math.abs(deltaY) && Math.abs(deltaX) > minDistance && duration < maxTime) {
+            if (deltaX < 0) {
+                // Swipe left - next slide
+                this.nextSlide();
+            } else {
+                // Swipe right - previous slide
+                this.previousSlide();
+            }
+        }
+    }
+    
+    setupDragControls() {
+        let isDragging = false;
+        let startX = 0;
+        let currentX = 0;
+        const presentation = document.querySelector('.presentation-container');
+        
+        const startDrag = (e) => {
+            isDragging = true;
+            startX = e.type.includes('mouse') ? e.pageX : e.touches[0].pageX;
+            presentation.style.cursor = 'grabbing';
+        };
+        
+        const duringDrag = (e) => {
+            if (!isDragging) return;
+            e.preventDefault();
+            currentX = e.type.includes('mouse') ? e.pageX : e.touches[0].pageX;
+            const diff = currentX - startX;
+            
+            // Visual feedback during drag
+            if (Math.abs(diff) > 10) {
+                const activeSlide = this.slides[this.currentSlide];
+                activeSlide.style.transform = `translateX(${diff * 0.5}px) scale(1)`;
+                activeSlide.style.opacity = 1 - Math.abs(diff) / 1000;
+            }
+        };
+        
+        const endDrag = (e) => {
+            if (!isDragging) return;
+            isDragging = false;
+            presentation.style.cursor = 'grab';
+            
+            const diff = currentX - startX;
+            const activeSlide = this.slides[this.currentSlide];
+            
+            // Reset transform
+            activeSlide.style.transform = '';
+            activeSlide.style.opacity = '';
+            
+            // Trigger slide change if drag was significant
+            if (Math.abs(diff) > 100) {
+                if (diff < 0) {
+                    this.nextSlide();
+                } else {
+                    this.previousSlide();
+                }
+            }
+        };
+        
+        if (!this.isTouch) {
+            presentation.addEventListener('mousedown', startDrag);
+            document.addEventListener('mousemove', duringDrag);
+            document.addEventListener('mouseup', endDrag);
+            presentation.style.cursor = 'grab';
+        }
+    }
+    
+    preventDoubleTabZoom() {
+        let lastTouchEnd = 0;
+        document.addEventListener('touchend', (e) => {
+            const now = new Date().getTime();
+            if (now - lastTouchEnd <= 300) {
+                e.preventDefault();
+            }
+            lastTouchEnd = now;
+        }, { passive: false });
+    }
+    
+    adjustForOrientation() {
+        // Adjust layout for orientation changes
+        const isLandscape = window.innerWidth > window.innerHeight;
+        const container = document.querySelector('.presentation-container');
+        
+        if (this.isMobile && isLandscape) {
+            container.style.height = '90vh';
+        } else if (this.isMobile) {
+            container.style.height = '';
+        }
+        
+        // Re-trigger animations
+        this.playSlideAnimation();
     }
     
     nextSlide() {
@@ -61,6 +194,7 @@ class PresentationController {
             this.updateSlide();
             this.updateProgress();
             this.playSlideAnimation();
+            this.addHapticFeedback();
         }
     }
     
@@ -74,6 +208,7 @@ class PresentationController {
             this.updateSlide();
             this.updateProgress();
             this.playSlideAnimation();
+            this.addHapticFeedback();
         }
     }
     
@@ -85,6 +220,14 @@ class PresentationController {
             this.updateSlide();
             this.updateProgress();
             this.playSlideAnimation();
+            this.addHapticFeedback();
+        }
+    }
+    
+    addHapticFeedback() {
+        // Vibration feedback for mobile devices
+        if (this.isMobile && 'vibrate' in navigator) {
+            navigator.vibrate(10);
         }
     }
     
@@ -97,19 +240,23 @@ class PresentationController {
         this.nextBtn.disabled = this.currentSlide === this.totalSlides - 1;
         
         if (this.prevBtn.disabled) {
-            this.prevBtn.style.opacity = '0.5';
+            this.prevBtn.style.opacity = '0.4';
             this.prevBtn.style.cursor = 'not-allowed';
+            this.prevBtn.style.pointerEvents = 'none';
         } else {
             this.prevBtn.style.opacity = '1';
             this.prevBtn.style.cursor = 'pointer';
+            this.prevBtn.style.pointerEvents = 'auto';
         }
         
         if (this.nextBtn.disabled) {
-            this.nextBtn.style.opacity = '0.5';
+            this.nextBtn.style.opacity = '0.4';
             this.nextBtn.style.cursor = 'not-allowed';
+            this.nextBtn.style.pointerEvents = 'none';
         } else {
             this.nextBtn.style.opacity = '1';
             this.nextBtn.style.cursor = 'pointer';
+            this.nextBtn.style.pointerEvents = 'auto';
         }
     }
     
